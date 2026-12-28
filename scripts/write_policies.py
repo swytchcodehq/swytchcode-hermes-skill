@@ -14,7 +14,10 @@ Example keys (see SKILL.md step 6):
   "github_pr_create": [], "calendar_event_insert": [], "slack_post": [],
   "gmail_send": [], "github_git_objects": [],
   "github_ref_create": [], "github_ref_update": [],
-  "github_contents_write": [], "github_merge": []
+  "github_contents_write": [], "github_merge": [],
+  "extra_allowed_writes": [], "public_post_approval": [],  # optional (Google, Notion, HubSpot, Apify, YouTube)
+  "archive_capable": [], "graphql_endpoints": [],          # optional (Notion updates, monday.com)
+  "generic_writes": [], "generic_destructive": []          # filled by classify_methods.py for all other apps
 }
 
 An existing policies.json is backed up first. The script refuses to run if a
@@ -59,7 +62,8 @@ def build(ids):
         {
             "id": "allow-agent-writes",
             "target": ids["github_pr_create"] + ids["calendar_event_insert"] + ids["slack_post"]
-            + ids["gmail_send"] + ids.get("github_git_objects", []),
+            + ids["gmail_send"] + ids.get("github_git_objects", [])
+            + ids.get("extra_allowed_writes", []) + ids.get("graphql_endpoints", []),
             "when": always,
             "action": {"type": "ALLOW"},
         },
@@ -163,6 +167,64 @@ def build(ids):
                        "message": "The same action was repeated too many times."},
         },
     ]
+    # Blocks that must win over the allow rules, so they go first.
+    if ids.get("archive_capable"):
+        # Notion and similar apps "delete" by setting archived or in_trash on an update.
+        policies.insert(0, {
+            "id": "no-archive",
+            "target": ids["archive_capable"],
+            "when": {"operator": "any", "conditions": [
+                {"field": "archived", "operator": "==", "value": True},
+                {"field": "in_trash", "operator": "==", "value": True},
+            ]},
+            "action": {"type": "POLICY_BLOCKED", "message": "Archiving or trashing is turned off."},
+            "tests": [
+                {"name": "archived-in-body", "args": {"body": {"archived": True}}, "expect": "block"},
+                {"name": "trash-in-body", "args": {"body": {"in_trash": True}}, "expect": "block"},
+            ],
+        })
+    if ids.get("graphql_endpoints"):
+        # monday.com sends every action to one endpoint, so look at the query text.
+        policies.insert(0, {
+            "id": "graphql-no-delete",
+            "target": ids["graphql_endpoints"],
+            "when": {"field": "query", "operator": "matches",
+                     "value": "(delete|archive|remove)_", "ignore_case": True},
+            "action": {"type": "POLICY_BLOCKED", "message": "Deleting or archiving is turned off."},
+            "tests": [
+                {"name": "delete-item", "args": {"body": {"query": "mutation { delete_item (item_id: 1) { id } }"}}, "expect": "block"},
+                {"name": "archive-board", "args": {"body": {"query": "mutation { archive_board (board_id: 1) { id } }"}}, "expect": "block"},
+            ],
+        })
+    if ids.get("generic_destructive"):
+        policies.insert(0, {
+            "id": "generic-destructive-blocked",
+            "target": ids["generic_destructive"],
+            "when": always,
+            "action": {"type": "POLICY_BLOCKED",
+                       "message": "Deleting, cancelling or refunding is turned off."},
+            "tests": [{"name": "any-destructive", "args": {}, "expect": "block"}],
+        })
+    if ids.get("generic_writes"):
+        # Placed before stop-loops. Apps without hand-written rules: every change waits for a person.
+        policies.insert(len(policies) - 1, {
+            "id": "generic-writes-need-approval",
+            "target": ids["generic_writes"],
+            "when": always,
+            "action": {"type": "REQUIRES_APPROVAL",
+                       "message": "This app has no custom rules yet, so every change needs approval."},
+            "tests": [{"name": "any-write", "args": {}, "expect": "approval"}],
+        })
+    if ids.get("public_post_approval"):
+        # Placed before stop-loops, after the email rule.
+        policies.insert(len(policies) - 1, {
+            "id": "public-post-approval",
+            "target": ids["public_post_approval"],
+            "when": always,
+            "action": {"type": "REQUIRES_APPROVAL",
+                       "message": "Posting something public needs approval."},
+            "tests": [{"name": "any-public-post", "args": {}, "expect": "approval"}],
+        })
     if ids.get("read_only_non_get"):
         policies.insert(1, {
             "id": "allow-read-only-posts",
