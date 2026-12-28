@@ -14,7 +14,8 @@ metadata:
 
 Sets up Swytchcode for a non-technical user who is talking to you on Telegram.
 You install the CLI, sign them in, connect Google Calendar, Google Drive, Gmail,
-Slack and GitHub through links they tap, switch on safety rules that Swytchcode
+Google Sheets, Google Docs, YouTube, Notion, monday.com, HubSpot, Apify, Slack and GitHub
+through links they tap, switch on safety rules that Swytchcode
 enforces, test each app with one harmless read, lock yourself down, and send a
 short summary.
 
@@ -40,7 +41,7 @@ Run this skill only in the Hermes profile it is meant for. The scripts edit only
 
 - Short, friendly, plain words. No technical terms, no commands, no file paths, no error codes.
 - No emojis. No em dashes. One idea per message.
-- Use the exact messages below (M0 to M6, F1 to F12). Fill in only the parts in [brackets].
+- Use the exact messages below (M0 to M6, F1 to F13). Fill in only the parts in [brackets].
 
 ## Guardrails (never break these)
 
@@ -89,6 +90,7 @@ Run `bash SKILL_DIR/scripts/preflight.sh ~/agent-swy` and read the lines.
 - `HERMES_HOME_DIR=unset`: send F12 and stop.
 - `PROJECT=exists`: send M0 and wait.
   - If the user says to keep it: do not change anything. Jump to the Verification section, then send M6 using what you find.
+  - If the user says add apps: keep the account, workspace and project. Send M1b, then run step 5 only for apps that `"$SWY" list tooling` does not show yet, then step 6 for all apps (rebuild the whole `ids.json`), step 7 only for apps that `"$SWY" auth status` does not show yet, step 8 for the new apps, then steps 9 and 10. This only works while the terminal is not yet locked down: if `"$SWY_PATH"` or `~/agent-swy` cannot be found from the terminal, send F13 and stop.
   - Otherwise: stop.
 - Everything else: send M1 and continue.
 
@@ -134,11 +136,13 @@ If any of these fails, or the workspace is not WORKSPACE: send F9 and stop. Do n
 
 It must print `MCP_PROFILE=operator`. If not, send F12 and stop.
 
-### Step 5. Download the five apps
+### Step 5. Download the apps
 
-For each app (GitHub, Slack, Google Calendar, Google Drive, Gmail):
+Send M1b and wait for the reply. Any app named there is an "other app". Swytchcode has several hundred; `"$SWY" search --json` lists them all.
 
-1. `"$SWY" search <name> --json`. Pick the official entry. Expected slugs: `github`, `slack`, `google-calendar`, `google-drive`, and the Gmail slug that search shows.
+For each app (GitHub, Slack, Google Calendar, Google Drive, Gmail, Google Sheets, Google Docs, YouTube, Notion, monday.com, HubSpot, Apify, and every other app):
+
+1. `"$SWY" search <name> --json`. Pick the official entry. Expected slugs: `github`, `slack`, `google-calendar`, `google-drive`, and the slugs that search shows for the others.
 2. `"$SWY" get <slug> --yes --non-interactive`
 3. `"$SWY" add method --all <slug>`
 
@@ -164,26 +168,37 @@ If an app is not found or fails to download, send F10 for that app and continue 
 | `github_ref_update` | update a git reference |
 | `github_contents_write` | create or update file contents |
 | `github_merge` | merge a pull request, and merge a branch |
+| `extra_allowed_writes` | everyday writes that need no approval: Google Sheets (add or update rows and values, create a spreadsheet), Google Docs (create a doc, edit its text), Notion (create a page, update a page, add a database row, add a block), HubSpot (create or update a contact, company, deal, task or note), Apify (start an actor run). Never a delete or a merge. |
+| `public_post_approval` | anything people outside the company can see or receive: YouTube (upload or update a video, post or reply to a comment, add to a playlist), HubSpot (send an email, enroll a contact in a sequence or workflow). These wait for approval in Slack. |
+| `archive_capable` | Notion methods that update a page, database or block (they can archive or trash with a field). Each also goes in `extra_allowed_writes`. |
+| `graphql_endpoints` | monday.com's GraphQL method (every monday.com action goes through it). Do not also put it in `extra_allowed_writes`. |
 | `read_only_non_get` | the step 8 test methods whose HTTP method is not GET (often Slack) |
 
-   Every value except `read_only_non_get` and `github_git_objects` must be non-empty. If you cannot find one, send F11 and stop.
+   Every value except `read_only_non_get`, `github_git_objects`, `extra_allowed_writes`, `public_post_approval`, `archive_capable` and `graphql_endpoints` must be non-empty. Those may be empty lists if the app was not downloaded. If you cannot find one, send F11 and stop.
 
-2. `/usr/bin/python3 SKILL_DIR/scripts/write_policies.py ~/agent-swy/.swytchcode-setup/ids.json ~/agent-swy`
+2. Sort the other apps into safe groups:
+   - `cd ~/agent-swy && "$SWY" list methods --json > ~/agent-swy/.swytchcode-setup/methods.json`
+   - `/usr/bin/python3 SKILL_DIR/scripts/classify_methods.py ~/agent-swy/.swytchcode-setup/methods.json ~/agent-swy/.swytchcode-setup/ids.json`
+   - It prints `GENERIC_APPS=`, `GENERIC_WRITES=` and `GENERIC_BLOCKED=`, then one `APP=` line per other app. Every other app the user named must be in that list. If one is missing, send F10 for it.
+   - Run this even when there are no other apps. It then writes empty lists.
+3. `/usr/bin/python3 SKILL_DIR/scripts/write_policies.py ~/agent-swy/.swytchcode-setup/ids.json ~/agent-swy`
    - Exit code 2 means an ID is missing: send F11 and stop.
-3. `cd ~/agent-swy && "$SWY" policy validate`. It must pass. Read every test result.
+4. `cd ~/agent-swy && "$SWY" policy validate`. It must pass. Read every test result.
    - If any test fails other than `external-email-approval/inside`: send F8 and stop.
    - If only `external-email-approval/inside` fails with "approval": Swytchcode cannot read Gmail recipients. All emails will wait for approval, which is safe. Note this for M6 and continue.
-4. `cd ~/agent-swy && "$SWY" policy list --json`.
-   - It must list: allow-reads, allow-agent-writes, allow-branch-refs, allow-branch-contents, block-all-merges, protect-main-refs, protect-main-contents, no-deletes, external-email-approval, stop-loops.
+   - If a `no-archive` test fails: remove every Notion ID from `ids.json` (`archive_capable` and `extra_allowed_writes`), run step 6.3 again, and list Notion under "Not ready yet" in M6. Notion stays read-only.
+   - If a `graphql-no-delete` test fails: empty `graphql_endpoints`, run step 6.3 again, and list monday.com under "Not ready yet" in M6. monday.com stays blocked.
+5. `cd ~/agent-swy && "$SWY" policy list --json`.
+   - It must list: allow-reads, allow-agent-writes, allow-branch-refs, allow-branch-contents, block-all-merges, protect-main-refs, protect-main-contents, no-deletes, external-email-approval, stop-loops, plus public-post-approval, no-archive, graphql-no-delete, generic-writes-need-approval and generic-destructive-blocked when their lists are not empty.
    - It must NOT list `agent-writes-need-approval`.
    - Otherwise send F8 and stop.
-5. `/usr/bin/python3 SKILL_DIR/scripts/set_exec_policy.py ~/agent-swy`. If it exits 2, send F8 and stop.
+6. `/usr/bin/python3 SKILL_DIR/scripts/set_exec_policy.py ~/agent-swy`. If it exits 2, send F8 and stop.
 
 ### Step 7. Connect the apps (links only)
 
 1. Send M3.
-2. For each app, in this order: Google Calendar, Google Drive, Gmail, Slack, GitHub.
-   1. Check `"$SWY" auth status`. If the app is already connected (one Google sign-in can cover all three Google apps), skip it.
+2. For each app, in this order: Google Calendar, Google Drive, Gmail, Google Sheets, Google Docs, YouTube, Notion, monday.com, HubSpot, Apify, Slack, GitHub, then the other apps. Skip any app that step 5 could not download.
+   1. Check `"$SWY" auth status`. If the app is already connected (one Google sign-in can cover several Google apps), skip it.
    2. Path 1: run `cd ~/agent-swy && printf 'y\n' | "$SWY" auth connect <provider> > ~/agent-swy-connect.log 2>&1` (terminal background=true). Do NOT add `--json`: links made with `--json` open to "Failed to load: 403" on the Swytchcode page. The `y` answers "already connected, connect again?" if it is asked. Read the log every 5 seconds for up to 30 seconds, until it shows a link.
    3. If the output asks for an API key, a secret or a passphrase instead of giving a link: stop that app and send F7.
    4. If there is no link in the log after 30 seconds, use Path 2:
@@ -207,6 +222,14 @@ Use read-only methods only (find them with `"$SWY" discover`, confirm the method
 | Google Calendar | list calendars |
 | Google Drive | list files, page size 1 |
 | Gmail | get the user's profile |
+| Google Sheets | get one spreadsheet's details, using the ID of a spreadsheet from the Google Drive file list. If there is none, count the connection as passed. |
+| Google Docs | get one document's details, using the ID of a document from the Google Drive file list. If there is none, count the connection as passed. |
+| YouTube | list the user's own channel (mine=true) |
+| Notion | get the bot user (users/me) |
+| monday.com | the GraphQL query `query { me { name } }` (allowed by the graphql rule, so no `read_only_non_get` entry) |
+| HubSpot | list owners, limit 1 |
+| Apify | get the current user (users/me) |
+| Any other app | a GET method whose summary says it gets the current user, account or profile, or lists items with a page size of 1, and that needs no ID you do not have. If there is none, count the connection as passed. |
 | Slack | auth test |
 
 Run `cd ~/agent-swy && "$SWY" exec <id> [--input ...]`. Read the exit code and the output.
@@ -230,8 +253,9 @@ Run `cd ~/agent-swy && "$SWY" exec <id> [--input ...]`. Read the exit code and t
 
 Send these exactly. Fill in only the parts in [brackets].
 
-- **M0:** "I found an existing Swytchcode setup on this computer. Do you want me to keep it as it is and just check it, or stop here?"
+- **M0:** "I found an existing Swytchcode setup on this computer. Do you want me to keep it as it is and just check it, add the new apps to it, or stop here? Please reply keep, add apps or stop."
 - **M1:** "Sure. I am setting up Swytchcode for you now. It takes about 10 minutes. I will send you a few links to tap along the way."
+- **M1b:** "I will connect GitHub, Slack, your Google apps, YouTube, Notion, monday.com, HubSpot and Apify. Swytchcode works with hundreds more, for example Stripe, Jira, Airtable, Zoom or Shopify. Do you want any others? Reply with their names, or none."
 - **M2:** "Step 1 of 3. Please sign in to Swytchcode. Tap this link and enter the code [CODE]: [LINK]. When you have finished, reply done."
 - **M2a:** "This computer is already signed in to Swytchcode as [EMAIL]. Should I use this account? Please reply yes or no."
 - **M3:** "You are signed in. Step 2 of 3. Let's connect your apps one at a time."
@@ -243,10 +267,12 @@ Send these exactly. Fill in only the parts in [brackets].
   Connected: [list of apps that passed].
   [If any app was skipped or failed: "Not ready yet: [apps]. Your admin can help with these."]
   Rules that are on:
-  1. I can open pull requests, add calendar events and post in Slack.
-  2. I can never merge pull requests, change the main branch or delete anything.
+  1. I can open pull requests, add calendar events, post in Slack, and add to your Google Sheets, Docs, Notion, monday.com and HubSpot, and run Apify tasks.
+  2. I can never merge pull requests, change the main branch, or delete or archive anything.
   3. Emails to people outside [COMPANY_DOMAIN] wait until someone approves them in Slack. [If Gmail recipients could not be read: "For now, every email waits for approval in Slack."]
-  4. If I repeat the same action too many times, I am stopped.
+  4. [If YouTube or HubSpot is connected: "Anything I post on YouTube or send from HubSpot waits until someone approves it in Slack."]
+  5. [If any other apps are connected: "For [other apps], every change waits for approval in Slack, and deleting, cancelling or refunding is turned off."]
+  6. If I repeat the same action too many times, I am stopped.
   These rules are enforced by Swytchcode, so I cannot turn them off.
   One last step for your admin: please restart Hermes so the extra safety settings take effect."
 - **F1:** "I cannot set up Swytchcode on this computer yet. A few tools need to be ready first. Please ask your admin to check this computer, then send me 'set up swytchcode' again."
@@ -260,6 +286,7 @@ Send these exactly. Fill in only the parts in [brackets].
 - **F8:** "I could not switch on the safety rules, so I stopped before connecting your apps. Please ask your admin to check this."
 - **F9:** "This Swytchcode account is not set up for the right workspace yet, so I stopped. Please ask your admin to check it."
 - **F10:** "I could not find [APP] in Swytchcode, so I will skip it for now."
+- **F13:** "I am locked down, so I cannot add apps myself. That is on purpose. Please ask your admin to unlock me for a moment, then send 'set up swytchcode' again."
 - **F11:** "I could not finish setting up the safety rules for your apps, so I stopped. Please ask your admin to check this."
 - **F12:** "Your apps are connected, but I could not switch on the extra safety settings. Please ask your admin before using me with these apps."
 
@@ -289,7 +316,7 @@ Run all of these before M6. Every line must pass. Mention any failure in M6 unde
 2. `cd ~/agent-swy && "$SWY" workspace`: current workspace is WORKSPACE.
 3. `cd ~/agent-swy && "$SWY" auth status`: every connected app is listed.
 4. `cd ~/agent-swy && "$SWY" policy validate`: passes, apart from the known Gmail inside case from step 6.
-5. `cd ~/agent-swy && "$SWY" policy list --json`: the 10 policy ids from step 6 (11 if `allow-read-only-posts` exists). No `agent-writes-need-approval`.
+5. `cd ~/agent-swy && "$SWY" policy list --json`: the policy ids from step 6 (plus `allow-read-only-posts`, `public-post-approval`, `no-archive` and `graphql-no-delete` if they exist). No `agent-writes-need-approval`.
 6. `cd ~/agent-swy && "$SWY" exec <github_merge id> --dry-run`: blocked (exit 6). Proves the merge block.
 7. `cd ~/agent-swy && "$SWY" exec <github_contents_write id> --input branch=main --dry-run`: blocked (exit 6). Proves main is protected.
 8. `grep -A14 'swytchcode:' "$HERMES_HOME/config.yaml"`: shows `--profile` then `agent`, and the `exclude` list.

@@ -2,10 +2,10 @@
 
 A [Hermes Agent](https://github.com/NousResearch/hermes-agent) skill that connects an existing agent to [Swytchcode](https://swytchcode.com) with one message.
 
-Send your bot `set up swytchcode` and it will:
+Send your bot `set up swytchcode` and it will connect the apps below, plus any other app in the Swytchcode catalog (several hundred) that you name. It will:
 
 1. Install the Swytchcode CLI and sign you in with a link
-2. Create a project and connect GitHub, Slack, Gmail, Google Calendar and Google Drive, each through a link you tap (no API keys in chat)
+2. Create a project and connect GitHub, Slack, Gmail, Google Calendar, Google Drive, Google Sheets, Google Docs, YouTube, Notion, monday.com, HubSpot and Apify, each through a link you tap (no API keys in chat)
 3. Write safety policies that Swytchcode enforces on every call
 4. Test each app with one harmless read
 5. Lock the agent down (Docker sandbox, no access to its own policy file)
@@ -19,7 +19,12 @@ Send your bot `set up swytchcode` and it will:
 |---|---|
 | Default | Anything not allowed is denied |
 | Reads | Allowed |
-| Pull requests, calendar events, Slack posts | Allowed |
+| Pull requests, calendar events, Slack posts, edits in Sheets, Docs, Notion, monday.com and HubSpot, Apify runs | Allowed |
+| Anything public: YouTube posts, emails or sequences sent from HubSpot | Needs approval in Slack |
+| Archiving or trashing (Notion), delete or archive mutations (monday.com) | Blocked |
+| Any other Swytchcode app you add: reads | Allowed |
+| Any other app: changes | Need approval in Slack |
+| Any other app: deleting, cancelling, refunding and similar actions | Blocked |
 | Branches and commits | Allowed, except on main or master |
 | Merges | Blocked |
 | Deletes | Blocked |
